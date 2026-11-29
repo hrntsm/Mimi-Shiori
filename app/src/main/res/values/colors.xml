@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="mimishiori_paper">#F9F7F2</color>
+    <color name="mimishiori_surface">#FDFCF9</color>
+    <color name="mimishiori_white">#FFFFFF</color>
+    <color name="mimishiori_line">#E5E0D5</color>
+    <color name="mimishiori_draft">#F1EEE7</color>
+    <color name="mimishiori_ink">#2B2B2B</color>
+    <color name="mimishiori_muted">#6E6A63</color>
+    <color name="mimishiori_navy">#2E4C6D</color>
+    <color name="mimishiori_deep_navy">#223A54</color>
+    <color name="mimishiori_blue">#49688A</color>
+    <color name="mimishiori_blue_soft">#E5ECF3</color>
+    <color name="mimishiori_bookmark">#D96B52</color>
+    <color name="mimishiori_error">#B8443E</color>
+    <color name="mimishiori_error_soft">#FBE9E7</color>
+</resources>

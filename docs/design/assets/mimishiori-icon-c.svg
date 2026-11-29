@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <title>みみしおり アイコン案C「聴くページ」</title>
+  <rect width="512" height="512" rx="112" fill="#2E4C6D"/>
+  <rect x="112" y="104" width="234" height="266" rx="28" fill="#49688A"/>
+  <rect x="166" y="142" width="234" height="266" rx="28" fill="#F9F7F2"/>
+  <rect x="224" y="252" width="26" height="72" rx="13" fill="#2E4C6D"/>
+  <rect x="270" y="226" width="26" height="124" rx="13" fill="#2E4C6D"/>
+  <rect x="316" y="246" width="26" height="84" rx="13" fill="#2E4C6D"/>
+  <path d="M316 132H350C352.209 132 354 133.791 354 136V212C354 214.4 351.3 215.8 349.3 214.4L333 198L316.7 214.4C314.7 215.8 312 214.4 312 212V136C312 133.791 313.791 132 316 132Z" fill="#D96B52"/>
+</svg>

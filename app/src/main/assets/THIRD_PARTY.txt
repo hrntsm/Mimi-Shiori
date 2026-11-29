@@ -1,0 +1,46 @@
+Moonshine Voice Android v0.1.6 and English Small Streaming model
+Copyright (c) 2025 Useful Sensors, Inc. (dba Moonshine AI), MIT License
+https://github.com/moonshine-ai/moonshine/blob/v0.1.6/LICENSE
+
+ONNX Runtime for Android v1.24.3
+Copyright (c) Microsoft Corporation, MIT License
+https://github.com/microsoft/onnxruntime/blob/v1.24.3/LICENSE
+
+whisper.cpp v1.9.6, llama.cpp v1.1.0, ggml
+Copyright (c) 2023-2026 The ggml authors, MIT License
+https://github.com/ggml-org/whisper.cpp/blob/v1.9.6/LICENSE
+https://github.com/ggml-org/llama.cpp/blob/v1.1.0/LICENSE
+
+Whisper small.en Q5_0: third-party GGML quantization published by Pomni (Apache-2.0).
+https://huggingface.co/Pomni/whisper-small.en-ggml-allquants
+Silero VAD v5.1.2: Silero model (MIT), GGML conversion by ggml-org.
+https://github.com/snakers4/silero-vad
+
+PLaMo 3 Translate 2B and 0.8B GGUF Q4_K_M, Preferred Networks
+PLaMo Community License: https://plamo.preferredai.jp/info/plamo-community-license-ja
+https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF
+https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF
+Model files are downloaded on request, not distributed with the APK.
+
+jfk.wav: excerpt of the US presidential inaugural address of January 20, 1961.
+Source: https://github.com/ggml-org/whisper.cpp/blob/v1.9.6/samples/jfk.wav
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

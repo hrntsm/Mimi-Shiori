@@ -1,0 +1,50 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(mimi_phase_one LANGUAGES C CXX)
+
+set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+if(ANDROID)
+    set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
+endif()
+set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+
+if(MIMI_RUNTIME_DIR)
+    add_subdirectory("${MIMI_RUNTIME_DIR}/llama" llama)
+    add_subdirectory("${MIMI_RUNTIME_DIR}/whisper" whisper)
+else()
+    include(FetchContent)
+    FetchContent_Declare(llama
+        URL https://codeload.github.com/ggml-org/llama.cpp/tar.gz/refs/tags/v1.1.0
+        URL_HASH SHA256=370603b8d973f4c02cd68ff2b815859c0f71878a57075cf2758015ceb7fc7990)
+    FetchContent_Declare(whisper
+        URL https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.9.6
+        URL_HASH SHA256=7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445)
+    FetchContent_MakeAvailable(llama whisper)
+endif()
+
+add_library(mimi SHARED engines.cpp)
+target_compile_features(mimi PRIVATE cxx_std_17)
+target_link_libraries(mimi PRIVATE llama whisper)
+if(ANDROID)
+    target_link_libraries(mimi PRIVATE android log)
+    target_link_options(mimi PRIVATE "-Wl,--exclude-libs,ALL")
+    add_library(onnxruntime SHARED ort_compat.cpp)
+    target_compile_features(onnxruntime PRIVATE cxx_std_17)
+    target_link_libraries(onnxruntime PRIVATE dl log)
+    target_link_options(onnxruntime PRIVATE
+        "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/ort_compat.map")
+    set_property(TARGET onnxruntime APPEND PROPERTY LINK_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/ort_compat.map")
+else()
+    find_package(JNI REQUIRED)
+    target_include_directories(mimi PRIVATE ${JNI_INCLUDE_DIRS})
+endif()

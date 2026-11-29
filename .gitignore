@@ -1,0 +1,41 @@
+# Android Studio、Gradleとネイティブの生成物
+.gradle/
+.idea/
+.kotlin/
+local.properties
+**/build/
+**/.cxx/
+**/.externalNativeBuild/
+*.iml
+
+# 配布用バイナリ・署名・ローカル認証情報
+*.apk
+*.aab
+*.jks
+*.keystore
+.env
+.env.*
+!.env.example
+
+# 取得済みモデル、実機録音と計測結果
+*.gguf
+*.ort
+ggml-*.bin
+/models/
+/recordings/
+/benchmark-results/
+/captures/
+*.wav
+!/app/src/main/assets/jfk.wav
+*.mp3
+*.m4a
+*.opus
+*.jsonl
+*.log
+*.zip
+
+# ツールとOSのローカルファイル
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

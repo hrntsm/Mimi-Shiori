@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="0.72"
+        android:scaleY="0.72">
+        <path
+            android:fillColor="@color/mimishiori_blue"
+            android:pathData="M140,104 H318 A28,28 0 0 1 346,132 V342 A28,28 0 0 1 318,370 H140 A28,28 0 0 1 112,342 V132 A28,28 0 0 1 140,104 Z" />
+        <path
+            android:fillColor="@color/mimishiori_paper"
+            android:pathData="M194,142 H372 A28,28 0 0 1 400,170 V380 A28,28 0 0 1 372,408 H194 A28,28 0 0 1 166,380 V170 A28,28 0 0 1 194,142 Z" />
+        <path
+            android:fillColor="@color/mimishiori_navy"
+            android:pathData="M224,265 A13,13 0 0 1 250,265 V311 A13,13 0 0 1 224,311 Z M270,239 A13,13 0 0 1 296,239 V337 A13,13 0 0 1 270,337 Z M316,259 A13,13 0 0 1 342,259 V317 A13,13 0 0 1 316,317 Z" />
+        <path
+            android:fillColor="@color/mimishiori_bookmark"
+            android:pathData="M316,132 H350 C352.209,132 354,133.791 354,136 V212 C354,214.4 351.3,215.8 349.3,214.4 L333,198 L316.7,214.4 C314.7,215.8 312,214.4 312,212 V136 C312,133.791 313.791,132 316,132 Z" />
+    </group>
+</vector>
