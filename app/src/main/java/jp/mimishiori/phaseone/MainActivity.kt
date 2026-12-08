@@ -8,6 +8,8 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -108,6 +110,8 @@ class MainActivity : ComponentActivity() {
                     PocPage.PREPARE -> RecordingPreparation(
                         state, record = recordMic, back = model::back, openSettings = openSettings,
                         download = model::download, downloadMt = model::downloadMt,
+                        preload = model::preloadModels, release = model::releaseModels,
+                        sampleResources = model::sampleResources,
                     )
                     PocPage.SESSION -> PocScreen(
                         state = state,
@@ -120,6 +124,7 @@ class MainActivity : ComponentActivity() {
                         back = model::back,
                         openSettings = openSettings,
                         renameRecording = model::renameRecording,
+                        sampleResources = model::sampleResources,
                     )
                     PocPage.COMPARISON -> BenchScreen(
                         state = state,
@@ -146,6 +151,7 @@ class MainActivity : ComponentActivity() {
                 if (settingsOpen && page != PocPage.COMPARISON) {
                     RecordingTranslationSettings(
                         state, model::selectRecordingAsr, model::selectRecordingMtModel, model::toggleRecordingConcurrent,
+                        model::toggleLoadDisplay,
                         close = { settingsOpen = false },
                         openComparison = {
                             settingsOpen = false
@@ -161,6 +167,15 @@ class MainActivity : ComponentActivity() {
 internal enum class PocPage { HOME, PREPARE, SESSION, COMPARISON }
 
 private const val DEFAULT_VAD_SILENCE_MS = 600
+
+internal enum class PreloadState { IDLE, LOADING, READY, FAILED }
+
+internal data class PreloadStatus(
+    val state: PreloadState = PreloadState.IDLE,
+    val elapsedMs: Long = 0,
+    val durationMs: Long? = null,
+    val error: String? = null,
+)
 
 internal data class BenchState(
     val asr: Asr = Asr.MOONSHINE,
@@ -194,6 +209,9 @@ internal data class BenchState(
     val openedRecording: SavedRecording? = null,
     val playbackPositionMs: Long = 0,
     val playbackActive: Boolean = false,
+    val loadDisplay: Boolean = true,
+    val resource: ResourceUsage? = null,
+    val preload: PreloadStatus = PreloadStatus(),
 ) {
     fun runOptions(label: String, paced: Boolean, comparison: Boolean): RunOptions {
         val runAsr = if (comparison) asr else recordingAsr.takeIf { it in available } ?: Asr.NONE
@@ -221,6 +239,10 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
     private var playbackProgress: Job? = null
     private var stop = AtomicBoolean()
     @Volatile private var trace: Trace? = null
+    private val engines = EngineCache(models, ASR_THREADS, MT_THREADS)
+    private var preloadTimer: Job? = null
+    private var resourceJob: Job? = null
+    private var lastCpuSample: CpuSample? = null
     private val mutable = MutableStateFlow(BenchState(
         available = Asr.entries.filter { models.hasAsr(it) }.toSet(),
         availableMt = MtModel.entries.filter(models::hasMt).toSet(),
@@ -230,6 +252,7 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
         recordingMtModel = recordingPreferences.getString("mt_model", null)
             ?.let { name -> MtModel.entries.firstOrNull { it.name == name } } ?: MtModel.POC_DEFAULT,
         recordingConcurrent = recordingPreferences.getBoolean("concurrent_inference", false),
+        loadDisplay = recordingPreferences.getBoolean("load_display", true),
         lastRun = latestReportId(),
     ))
     val state = mutable.asStateFlow()
@@ -327,18 +350,110 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
     fun selectMtModel(value: MtModel) = mutable.update { it.copy(mtModel = value) }
     fun toggleConcurrent(value: Boolean) = mutable.update { it.copy(concurrentInference = value) }
     fun selectRecordingAsr(value: Asr) {
+        if (mutable.value.busy || mutable.value.recordingAsr == value) return
         recordingPreferences.edit().putString("asr_model", value.name).apply()
         mutable.update { it.copy(recordingAsr = value) }
+        reloadIfLoaded()
     }
 
     fun selectRecordingMtModel(value: MtModel) {
+        if (mutable.value.busy || mutable.value.recordingMtModel == value) return
         recordingPreferences.edit().putString("mt_model", value.name).apply()
         mutable.update { it.copy(recordingMtModel = value) }
+        reloadIfLoaded()
     }
 
     fun toggleRecordingConcurrent(value: Boolean) {
         recordingPreferences.edit().putBoolean("concurrent_inference", value).apply()
         mutable.update { it.copy(recordingConcurrent = value) }
+    }
+
+    fun preloadModels() {
+        val selected = mutable.value
+        if (selected.busy || selected.preload.state == PreloadState.LOADING) return
+        val options = selected.runOptions("preload", paced = false, comparison = false)
+        if (options.asr == Asr.NONE) {
+            notice("読み込む英語認識モデルがありません")
+            return
+        }
+        val started = SystemClock.elapsedRealtime()
+        mutable.update { it.copy(preload = PreloadStatus(state = PreloadState.LOADING)) }
+        preloadTimer?.cancel()
+        preloadTimer = viewModelScope.launch {
+            while (true) {
+                val elapsed = SystemClock.elapsedRealtime() - started
+                mutable.update { it.copy(preload = it.preload.copy(elapsedMs = elapsed)) }
+                delay(200)
+            }
+        }
+        task {
+            try {
+                val asr = engines.asr(options, null)
+                val asrFailed = asr == null
+                val translator = if (asrFailed) {
+                    engines.mt(null, null)
+                    null
+                } else {
+                    engines.mt(options.mtModel, null)
+                }
+                val mtFailed = options.mtModel != null && translator == null
+                val ready = !asrFailed && !mtFailed
+                val duration = SystemClock.elapsedRealtime() - started
+                mutable.update {
+                    it.copy(preload = PreloadStatus(
+                        state = if (ready) PreloadState.READY else PreloadState.FAILED,
+                        durationMs = duration,
+                        error = if (ready) null else engines.lastError ?: "モデルを読み込めませんでした",
+                    ))
+                }
+            } finally {
+                preloadTimer?.cancel()
+                preloadTimer = null
+                sampleResources()
+            }
+        }
+    }
+
+    fun releaseModels() = task {
+        engines.clear()
+        mutable.update { it.copy(preload = PreloadStatus()) }
+        notice("モデルをメモリから解放しました")
+        sampleResources()
+    }
+
+    private fun reloadIfLoaded() {
+        if (mutable.value.preload.state != PreloadState.READY) return
+        val options = mutable.value.runOptions("preload", paced = false, comparison = false)
+        if (options.asr == Asr.NONE) {
+            task {
+                engines.clear()
+                mutable.update { it.copy(preload = PreloadStatus()) }
+                sampleResources()
+            }
+        } else {
+            preloadModels()
+        }
+    }
+
+    fun toggleLoadDisplay(value: Boolean) {
+        recordingPreferences.edit().putBoolean("load_display", value).apply()
+        mutable.update { it.copy(loadDisplay = value, resource = if (value) it.resource else null) }
+        if (!value) {
+            lastCpuSample = null
+            resourceJob?.cancel()
+            resourceJob = null
+        }
+    }
+
+    fun sampleResources() {
+        if (!mutable.value.loadDisplay || resourceJob?.isActive == true) return
+        resourceJob = viewModelScope.launch(Dispatchers.IO) {
+            val sample = CpuSample(Process.getElapsedCpuTime(), SystemClock.elapsedRealtime())
+            val previous = lastCpuSample?.takeIf { sample.wallMs - it.wallMs in 500..10_000 }
+            lastCpuSample = sample
+            val usage = readResourceUsage(app, previous, sample)
+            mutable.update { if (it.loadDisplay) it.copy(resource = usage) else it }
+        }
     }
 
     fun selectSilence(ms: Int) = mutable.update { it.copy(silenceMs = ms) }
@@ -368,6 +483,13 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
                 availableMt = MtModel.entries.filter(models::hasMt).toSet(),
                 status = "モデル取得・検証完了",
             )
+        }
+        val options = mutable.value.runOptions("preload", paced = false, comparison = false)
+        val stillReady = mutable.value.preload.state == PreloadState.READY &&
+            options.asr != Asr.NONE && engines.preparedFor(options)
+        if (mutable.value.preload.state == PreloadState.READY && !stillReady) {
+            engines.clear()
+            mutable.update { it.copy(preload = PreloadStatus()) }
         }
     }
 
@@ -467,6 +589,10 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
 
     override fun onCleared() {
         stopPlayback()
+        preloadTimer?.cancel()
+        resourceJob?.cancel()
+        // 推論中にネイティブのハンドルを閉じると落ちるため、実行中はプロセス終了に任せる。
+        if (!mutable.value.busy) engines.close()
         super.onCleared()
     }
 
@@ -497,7 +623,7 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
                 Trace(dir).use { activeTrace ->
                     trace = activeTrace
                     Benchmark(app, models).run(
-                        dir, options, source, stop, activeTrace, ::notice,
+                        dir, options, source, stop, activeTrace, if (comparison) null else engines, ::notice,
                         { mutable.update { it.copy(canStop = false, status = "入力終了・WAVを確定中") } },
                         { samples -> mutable.update { it.copy(recordedSamples = samples, recordingSaved = true) } },
                         { recorded, transcribed ->
@@ -519,6 +645,16 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
                             openedRecording = if (comparison) it.openedRecording else saved,
                             recordings = if (saved == null) it.recordings
                             else (listOf(saved.entry) + it.recordings).distinctBy(RecordingEntry::id).sortedByDescending(RecordingEntry::id))
+                    }
+                }
+                if (!comparison && options.asr != Asr.NONE) {
+                    val ready = engines.preparedFor(options)
+                    mutable.update {
+                        it.copy(preload = if (ready) {
+                            PreloadStatus(PreloadState.READY, durationMs = it.preload.durationMs)
+                        } else {
+                            it.preload
+                        })
                     }
                 }
             }

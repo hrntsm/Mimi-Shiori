@@ -23,7 +23,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-private const val ASR_THREADS = 4
+internal const val ASR_THREADS = 4
 internal const val MT_THREADS = 2
 private const val NS_PER_MS = 1_000_000L
 
@@ -92,6 +92,7 @@ internal class Benchmark(
         source: () -> AudioInput,
         stop: AtomicBoolean,
         trace: Trace,
+        engines: EngineCache?,
         status: (String) -> Unit,
         inputClosed: () -> Unit,
         wavSaved: (Long) -> Unit,
@@ -121,7 +122,8 @@ internal class Benchmark(
             "moonshine_runtime" to "0.1.6", "whisper_runtime" to "1.9.6", "llama_runtime" to "1.1.0",
             "moonshine_onnx_runtime" to "1.24.3",
         )
-        status("モデルを読み込み中")
+        val reuse = engines != null
+        status(if (engines?.preparedFor(options) == true) "録音を開始" else "モデルを読み込み中")
         val file = File(directory, "audio.wav")
         val recorded = RecordedPcm(file)
         val frames = Channel<PcmFrame>(128)
@@ -141,7 +143,7 @@ internal class Benchmark(
                 delay(500)
             }
         }
-        val stt = load(trace, "asr") {
+        val stt = if (engines != null) engines.asr(options, trace) else load(trace, "asr") {
             check(models.hasAsr(options.asr)) { "ASRモデル未取得" }
             val dir = models.asrDir(options.asr)
             when (options.asr) {
@@ -151,33 +153,41 @@ internal class Benchmark(
             }
         }
         asrEnabled.set(stt != null)
+        var translator: TranslatorEngine? = null
         try {
             val mtModel = options.mtModel
-            val translator = if (mtModel != null && stt != null) load(trace, "mt") {
-                check(models.hasMt(mtModel)) { "${mtModel.label}は未取得です" }
-                PlamoEngine(models.mtFile(mtModel), MT_THREADS)
-            } else null
-            translator.use {
-                trace.event("active_engines", "asr" to (if (stt != null) options.asr.name else "NONE"),
-                    "mt" to (translator != null), "cpu_ms" to Process.getElapsedCpuTime())
-                val mode = when {
-                    stt == null -> "録音のみ"
-                    translator == null -> "英語字幕のみ"
-                    else -> "英語字幕・日本語訳"
+            translator = if (mtModel != null && stt != null) {
+                if (engines != null) engines.mt(mtModel, trace) else load(trace, "mt") {
+                    check(models.hasMt(mtModel)) { "${mtModel.label}は未取得です" }
+                    PlamoEngine(models.mtFile(mtModel), MT_THREADS)
                 }
-                trace.checkpoint("stream_start asr=${if (stt != null) options.asr.name else Asr.NONE.name} mt=${translator != null}")
-                if (input.isActive) status("計測中・$mode")
-                val asrFailed = stream(recorded, writer, recordingError, asrThrough, options, trace, stt, translator,
-                    status, showEnglish, showJapanese)
-                progress(recorded.writtenSamples, asrThrough.get().takeIf { asrEnabled.get() })
-                trace.checkpoint("closing_engines")
-                status(if (asrFailed) "計測終了・文字起こしに未処理あり" else "計測終了・$mode")
+            } else {
+                engines?.mt(null, trace)
+                null
             }
+            trace.event("active_engines", "asr" to (if (stt != null) options.asr.name else "NONE"),
+                "mt" to (translator != null), "cpu_ms" to Process.getElapsedCpuTime())
+            val mode = when {
+                stt == null -> "録音のみ"
+                translator == null -> "英語字幕のみ"
+                else -> "英語字幕・日本語訳"
+            }
+            trace.checkpoint("stream_start asr=${if (stt != null) options.asr.name else Asr.NONE.name} mt=${translator != null}")
+            stt?.reset(0)
+            if (input.isActive) status("計測中・$mode")
+            val asrFailed = stream(recorded, writer, recordingError, asrThrough, options, trace, stt, translator,
+                status, showEnglish, showJapanese)
+            progress(recorded.writtenSamples, asrThrough.get().takeIf { asrEnabled.get() })
+            trace.checkpoint("closing_engines")
+            status(if (asrFailed) "計測終了・文字起こしに未処理あり" else "計測終了・$mode")
         } finally {
             progressJob.cancel()
-            stt?.close()
+            if (!reuse) {
+                translator?.close()
+                stt?.close()
+            }
         }
-        trace.checkpoint("engines_closed")
+        trace.checkpoint(if (reuse) "engines_kept" else "engines_closed")
     }
 
     private suspend fun <T> load(trace: Trace, name: String, init: () -> T?): T? =

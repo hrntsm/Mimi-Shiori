@@ -83,6 +83,7 @@ internal fun PocScreen(
     back: () -> Unit,
     openSettings: () -> Unit,
     renameRecording: (String, String) -> Unit,
+    sampleResources: () -> Unit,
 ) {
     val saved = state.openedRecording
     val draft = state.recordingDraft
@@ -136,6 +137,7 @@ internal fun PocScreen(
                 }
                 if (state.canStop) OutlinedButton(onClick = stop) { Text("録音を止める") }
             }
+            ResourceUsageLine(state, sampleResources, Modifier.fillMaxWidth())
             if (recordingId != null) {
                 val name = if (saved != null) recordingName(saved.entry) else recordingTitle.ifEmpty { "名前未設定" }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -249,6 +251,7 @@ internal fun RecordingTranslationSettings(
     selectAsr: (Asr) -> Unit,
     selectMtModel: (MtModel) -> Unit,
     toggleConcurrent: (Boolean) -> Unit,
+    toggleLoadDisplay: (Boolean) -> Unit,
     close: () -> Unit,
     openComparison: () -> Unit,
 ) {
@@ -281,6 +284,16 @@ internal fun RecordingTranslationSettings(
                     Text("英語認識と翻訳を同時実行")
                 }
                 Text("端末によって負荷が変わります。設定は次の録音から反映されます。")
+                Row(
+                    Modifier.fillMaxWidth().toggleable(state.loadDisplay, role = Role.Checkbox,
+                        onValueChange = toggleLoadDisplay).padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Checkbox(state.loadDisplay, onCheckedChange = null)
+                    Text("負荷表示を常に出す")
+                }
+                Text("アプリのメモリ・CPUと、端末の空きメモリ・熱状態を準備画面と録音画面に表示します。")
                 HorizontalDivider()
                 TextButton(onClick = openComparison) { Text("開発用の計測") }
             }

@@ -25,6 +25,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,8 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
 @Composable
 internal fun RecordingHome(
@@ -164,9 +167,13 @@ internal fun RecordingPreparation(
     openSettings: () -> Unit,
     download: (Asr) -> Unit,
     downloadMt: (MtModel) -> Unit,
+    preload: () -> Unit,
+    release: () -> Unit,
+    sampleResources: () -> Unit,
 ) {
     val englishReady = state.recordingAsr in state.available
     val mtReady = state.recordingMtModel in state.availableMt
+    val options = state.runOptions("preload", paced = false, comparison = false)
     Scaffold { insets ->
         Column(
             Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(16.dp),
@@ -187,9 +194,53 @@ internal fun RecordingPreparation(
                 }
             }
             if (!englishReady || !mtReady) Text("モデルが未取得でも録音できます。")
+            when (state.preload.state) {
+                PreloadState.IDLE -> {
+                    OutlinedButton(onClick = preload, enabled = !state.busy && options.asr != Asr.NONE) {
+                        Text("モデルを読み込む")
+                    }
+                    if (options.asr == Asr.NONE) {
+                        Text("選択中の英語認識モデルが未取得です。取得すると録音前に読み込めます。")
+                    }
+                }
+                PreloadState.LOADING -> {
+                    val elapsed = String.format(Locale.ROOT, "%.1f", state.preload.elapsedMs / 1000.0)
+                    Text("モデルを読み込み中… ${elapsed}秒")
+                }
+                PreloadState.READY -> {
+                    val duration = state.preload.durationMs
+                        ?.let { String.format(Locale.ROOT, "（%.1f秒）", it / 1000.0) }.orEmpty()
+                    Text("モデル読み込み済み$duration")
+                    OutlinedButton(onClick = release, enabled = !state.busy) { Text("メモリから解放") }
+                }
+                PreloadState.FAILED -> {
+                    Text(state.preload.error ?: "モデルを読み込めませんでした", color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(onClick = preload, enabled = !state.busy && options.asr != Asr.NONE) {
+                        Text("もう一度読み込む")
+                    }
+                }
+            }
+            ResourceUsageLine(state, sampleResources)
             Button(record, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("録音を始める") }
         }
     }
+}
+
+@Composable
+internal fun ResourceUsageLine(state: BenchState, sample: () -> Unit, modifier: Modifier = Modifier) {
+    if (!state.loadDisplay) return
+    LaunchedEffect(Unit) {
+        while (true) {
+            sample()
+            delay(2_000)
+        }
+    }
+    Text(
+        state.resource?.let(::resourceLabel) ?: "負荷を読み取り中",
+        modifier,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

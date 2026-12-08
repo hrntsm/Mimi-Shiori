@@ -1,5 +1,6 @@
 package jp.mimishiori.phaseone
 
+import android.os.PowerManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -18,6 +19,20 @@ import java.util.HexFormat
 
 class PhaseOneTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @Test fun loadDisplayReportsCoreEquivalentsAndShareOfAllCores() {
+        val cores = cpuCores(CpuSample(cpuMs = 1_000, wallMs = 1_000), CpuSample(cpuMs = 4_000, wallMs = 2_000))
+        assertEquals(3.0f, cores!!, 0.001f)
+        assertEquals(38, cpuPercent(cores, 8))
+        assertNull(cpuCores(CpuSample(cpuMs = 1_000, wallMs = 2_000), CpuSample(cpuMs = 2_000, wallMs = 2_000)))
+    }
+
+    @Test fun loadDisplayShowsMemoryAndThermalStateInJapanese() {
+        assertEquals("800 MB", memoryLabel(800))
+        assertEquals("1.5 GB", memoryLabel(1536))
+        assertEquals("正常", thermalLabel(PowerManager.THERMAL_STATUS_NONE))
+        assertEquals("非常に高い", thermalLabel(PowerManager.THERMAL_STATUS_SEVERE))
+    }
 
     @Test fun recordingDefaultsToSmallSerialAndHonorsExplicitAlternatives() {
         val installed = BenchState(

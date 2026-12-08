@@ -195,6 +195,112 @@ internal class PlamoEngine(file: File, threads: Int) : TranslatorEngine {
     override fun close() = Native.closePlamo(handle)
 }
 
+internal class EngineCache(
+    private val models: Models,
+    private val asrThreads: Int,
+    private val mtThreads: Int,
+) : AutoCloseable {
+    private var asrEngine: SttEngine? = null
+    private var asrKey: Pair<Asr, Int>? = null
+    private var mtEngine: TranslatorEngine? = null
+    private var mtKey: MtModel? = null
+
+    var lastError: String? = null
+        private set
+
+    @Synchronized
+    fun preparedFor(options: RunOptions): Boolean =
+        asrKey == (options.asr to options.vadSilenceMs) && mtKey == options.mtModel
+
+    @Synchronized
+    fun asr(options: RunOptions, trace: Trace?): SttEngine? {
+        val key = options.asr to options.vadSilenceMs
+        if (key == asrKey) return asrEngine
+        closeAsr()
+        if (options.asr == Asr.NONE) {
+            asrKey = key
+            return null
+        }
+        lastError = null
+        val start = nowNs()
+        trace?.checkpoint("load_start asr")
+        val engine = try {
+            check(models.hasAsr(options.asr)) { "ASRモデル未取得" }
+            val dir = models.asrDir(options.asr)
+            when (options.asr) {
+                Asr.MOONSHINE -> MoonshineEngine(dir)
+                Asr.WHISPER -> WhisperEngine(File(dir, WHISPER_FILE), File(dir, VAD_FILE), asrThreads, options.vadSilenceMs)
+                Asr.NONE -> error("unreachable")
+            }
+        } catch (error: Exception) {
+            fail(trace, "asr", error)
+            return null
+        } catch (error: LinkageError) {
+            fail(trace, "asr", error)
+            return null
+        }
+        trace?.event("model_loaded", "role" to "asr", "load_ns" to nowNs() - start)
+        trace?.checkpoint("load_return asr loaded=true")
+        asrEngine = engine
+        asrKey = key
+        return engine
+    }
+
+    @Synchronized
+    fun mt(model: MtModel?, trace: Trace?): TranslatorEngine? {
+        if (model == null) {
+            closeMt()
+            return null
+        }
+        if (model == mtKey) return mtEngine
+        closeMt()
+        lastError = null
+        val start = nowNs()
+        trace?.checkpoint("load_start mt")
+        val engine = try {
+            check(models.hasMt(model)) { "${model.label}は未取得です" }
+            PlamoEngine(models.mtFile(model), mtThreads)
+        } catch (error: Exception) {
+            fail(trace, "mt", error)
+            return null
+        } catch (error: LinkageError) {
+            fail(trace, "mt", error)
+            return null
+        }
+        trace?.event("model_loaded", "role" to "mt", "load_ns" to nowNs() - start)
+        trace?.checkpoint("load_return mt loaded=true")
+        mtEngine = engine
+        mtKey = model
+        return engine
+    }
+
+    @Synchronized
+    fun clear() {
+        closeAsr()
+        closeMt()
+    }
+
+    override fun close() = clear()
+
+    private fun fail(trace: Trace?, role: String, error: Throwable) {
+        lastError = error.message ?: error.javaClass.simpleName
+        trace?.checkpoint("load_error $role ${error.javaClass.simpleName}")
+        trace?.event("model_error", "role" to role, "reason" to lastError)
+    }
+
+    private fun closeAsr() {
+        asrEngine?.let { runCatching { it.close() } }
+        asrEngine = null
+        asrKey = null
+    }
+
+    private fun closeMt() {
+        mtEngine?.let { runCatching { it.close() } }
+        mtEngine = null
+        mtKey = null
+    }
+}
+
 private const val DATASET = "<|plamo:tag|>dataset<|plamo:msg|>translation"
 private const val INPUT = "<|plamo:tag|>input<|plamo:key|>lang<|plamo:val|>en<|plamo:msg|>"
 private const val OUTPUT = "<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>ja<|plamo:key|>form<|plamo:val|>polite<|plamo:msg|>"
