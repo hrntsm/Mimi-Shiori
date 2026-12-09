@@ -39,6 +39,12 @@ internal data class RunOptions(
     val concurrentInference: Boolean,
 ) {
     val translate: Boolean get() = mtModel != null
+    val stage: ProcessingStage
+        get() = when {
+            asr == Asr.NONE -> ProcessingStage.RECORD_ONLY
+            mtModel == null -> ProcessingStage.ENGLISH_ONLY
+            else -> ProcessingStage.TRANSLATE
+        }
 }
 
 internal data class Caption(val id: Int, val segment: FinalSegment, val finalizedNs: Long)
@@ -107,13 +113,14 @@ internal class Benchmark(
         trace.event(
             "run", "source" to options.source, "paced_wav" to options.pacedWav,
             "asr_requested" to options.asr.name, "mt_requested" to options.translate,
+            "processing_stage" to options.stage.name,
             "models_requested" to manifest, "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
             "os" to Build.VERSION.RELEASE, "sdk" to Build.VERSION.SDK_INT, "os_build" to Build.DISPLAY,
             "package" to context.packageName,
             "app_version" to context.packageManager.getPackageInfo(
                 context.packageName, PackageManager.PackageInfoFlags.of(0L),
             ).versionName,
-            "sample_rate" to SAMPLE_RATE, "asr_threads" to if (options.asr == Asr.WHISPER) ASR_THREADS else null,
+            "sample_rate" to SAMPLE_RATE, "asr_threads" to if (options.asr.isWhisper) ASR_THREADS else null,
             "mt_threads" to MT_THREADS, "silero_silence_ms" to options.vadSilenceMs,
             "mt_model" to options.mtModel?.label, "concurrent_inference" to options.concurrentInference,
             "available_processors" to Runtime.getRuntime().availableProcessors(),
@@ -148,7 +155,8 @@ internal class Benchmark(
             val dir = models.asrDir(options.asr)
             when (options.asr) {
                 Asr.MOONSHINE -> MoonshineEngine(dir)
-                Asr.WHISPER -> WhisperEngine(File(dir, WHISPER_FILE), File(dir, VAD_FILE), ASR_THREADS, options.vadSilenceMs)
+                Asr.WHISPER, Asr.WHISPER_MEDIUM, Asr.WHISPER_TURBO ->
+                    WhisperEngine(File(dir, options.asr.whisperFile!!), File(dir, VAD_FILE), ASR_THREADS, options.vadSilenceMs)
                 Asr.NONE -> null
             }
         }
@@ -165,13 +173,14 @@ internal class Benchmark(
                 engines?.mt(null, trace)
                 null
             }
-            trace.event("active_engines", "asr" to (if (stt != null) options.asr.name else "NONE"),
-                "mt" to (translator != null), "cpu_ms" to Process.getElapsedCpuTime())
-            val mode = when {
-                stt == null -> "録音のみ"
-                translator == null -> "英語字幕のみ"
-                else -> "英語字幕・日本語訳"
+            val actualStage = when {
+                stt == null -> ProcessingStage.RECORD_ONLY
+                translator == null -> ProcessingStage.ENGLISH_ONLY
+                else -> ProcessingStage.TRANSLATE
             }
+            trace.event("active_engines", "asr" to (if (stt != null) options.asr.name else "NONE"),
+                "mt" to (translator != null), "stage" to actualStage.name, "cpu_ms" to Process.getElapsedCpuTime())
+            val mode = actualStage.label
             trace.checkpoint("stream_start asr=${if (stt != null) options.asr.name else Asr.NONE.name} mt=${translator != null}")
             stt?.reset(0)
             if (input.isActive) status("計測中・$mode")
@@ -221,6 +230,11 @@ internal class Benchmark(
         showEnglish: (Caption) -> Unit,
         showJapanese: (SubtitleRow) -> Unit,
     ) = coroutineScope {
+        val actualStage = when {
+            stt == null -> ProcessingStage.RECORD_ONLY
+            translator == null -> ProcessingStage.ENGLISH_ONLY
+            else -> ProcessingStage.TRANSLATE
+        }
         val asrFailedAt = AtomicLong(-1)
         val inference = if (options.concurrentInference) null else Mutex()
         fun untranslated(id: Int, reason: String, sourceIds: JSONArray = JSONArray(listOf(id))) =
@@ -356,7 +370,7 @@ internal class Benchmark(
             trace.event("asr_gap", "start" to failed, "end" to written, "reason" to "asr_error")
         }
         trace.event("end", "written_samples" to written, "recording_error" to recordingError.get(),
-            "cpu_ms" to Process.getElapsedCpuTime())
+            "stage" to actualStage.name, "cpu_ms" to Process.getElapsedCpuTime())
         check(!recordingError.get()) { "入力または録音エラー。保存できた範囲は結果ZIPにあります" }
         failed >= 0
     }

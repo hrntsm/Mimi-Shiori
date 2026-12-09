@@ -40,8 +40,8 @@ android {
         applicationId = "jp.mimishiori.phaseone"
         minSdk = 37
         targetSdk = 37
-        versionCode = 20
-        versionName = "0.1.19-poc"
+        versionCode = 21
+        versionName = "0.1.20-poc"
         manifestPlaceholders["appLabel"] = "みみしおり"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
@@ -100,6 +100,8 @@ dependencies {
     implementation("androidx.work:work-runtime:2.9.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
+    // Androidの単体テスト用android.jarはorg.jsonをモックするため、履歴の実データを読むテストには実装を使う。
+    testImplementation("org.json:json:20240303")
 }
 
 tasks.withType<Test>().configureEach {
