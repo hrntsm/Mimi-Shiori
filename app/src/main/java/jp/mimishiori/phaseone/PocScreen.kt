@@ -89,9 +89,9 @@ internal fun PocScreen(
     val draft = state.recordingDraft
     val recordingId = draft?.id ?: saved?.entry?.id
     val recordingTitle = draft?.title ?: saved?.entry?.title.orEmpty()
+    val stage = if (state.running) state.liveStage ?: saved?.stage else saved?.stage
     val english = if (state.running) state.liveSubtitles else saved?.english.orEmpty()
     val japanese = if (state.running) state.liveTranslations else saved?.japanese.orEmpty()
-    val translate = if (state.running) state.liveTranslation else saved?.translate == true
     val playbackSample = if (!state.running && state.playbackActive) {
         state.playbackPositionMs * SAMPLE_RATE / 1_000L
     } else null
@@ -109,6 +109,11 @@ internal fun PocScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             RecordingHeader("録音・字幕", openSettings, back, enabled = !state.busy)
+            Text(
+                "処理段階：${stage?.label ?: "—"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -149,50 +154,79 @@ internal fun PocScreen(
                 }
             }
             state.historyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (!state.running && (english.isNotEmpty() || japanese.isNotEmpty())) {
+            if (!state.running && stage != ProcessingStage.RECORD_ONLY &&
+                (english.isNotEmpty() || japanese.isNotEmpty())
+            ) {
                 Text("字幕をタップすると、その箇所から再生します", style = MaterialTheme.typography.bodySmall)
             }
             val canPlay = !state.running && !state.busy
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val handleHeight = 36.dp
-                val density = LocalDensity.current
-                val paneSpacePx = with(density) { (maxHeight - handleHeight).toPx() }.coerceAtLeast(1f)
-                val minFraction = (with(density) { 92.dp.toPx() } / paneSpacePx).coerceIn(0.12f, 0.40f)
-                val limits = minFraction..(1f - minFraction)
-                val split = englishFraction.coerceIn(limits)
-                val drag = rememberDraggableState { delta ->
-                    englishFraction = (englishFraction.coerceIn(limits) + delta / paneSpacePx).coerceIn(limits)
-                }
-                Column(Modifier.fillMaxSize()) {
-                    SubtitlePane(
-                        modifier = Modifier.weight(split), title = "英語", rows = english, live = state.running,
-                        canPlay = canPlay, range = false, play = playFrom, drawn = { drawn("asr_draw", it) },
-                        followingPlayback = playbackSample != null,
-                        activeIndex = playbackSample?.let(english::indexAtSample) ?: -1,
-                        emptyText = if (state.running) "確定した英文がここに並びます" else "英文の字幕はありません",
-                    )
-                    Box(
-                        Modifier.fillMaxWidth().height(handleHeight).draggable(drag, Orientation.Vertical).semantics {
-                            contentDescription = "字幕領域の境界"
-                            stateDescription = "英語 ${(split * 100).roundToInt()}%"
-                            progressBarRangeInfo = ProgressBarRangeInfo(split, limits)
-                            setProgress { englishFraction = it.coerceIn(limits); true }
-                        },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        HorizontalDivider()
-                        Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
-                            Text("↕ 上下に調整", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                style = MaterialTheme.typography.labelSmall)
+                when (stage) {
+                    null, ProcessingStage.RECORD_ONLY -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                if (state.running) {
+                                    "録音のみで保存します。文字起こしと翻訳は行いません。"
+                                } else {
+                                    "この録音は録音のみです。英語・日本語の字幕はありません。"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(24.dp),
+                            )
                         }
                     }
-                    SubtitlePane(
-                        modifier = Modifier.weight(1f - split), title = "日本語", rows = japanese, live = state.running,
-                        canPlay = canPlay, range = true, play = playFrom, drawn = { drawn("mt_draw", it) },
-                        followingPlayback = playbackSample != null,
-                        activeIndex = playbackSample?.let(japanese::indexAtSample) ?: -1,
-                        emptyText = if (state.running && translate) "英文がまとまったら翻訳します" else "日本語訳はありません",
-                    )
+                    ProcessingStage.ENGLISH_ONLY -> {
+                        SubtitlePane(
+                            modifier = Modifier.fillMaxSize(), title = "英語", rows = english, live = state.running,
+                            canPlay = canPlay, range = false, play = playFrom, drawn = { drawn("asr_draw", it) },
+                            followingPlayback = playbackSample != null,
+                            activeIndex = playbackSample?.let(english::indexAtSample) ?: -1,
+                            emptyText = if (state.running) "確定した英文がここに並びます" else "英文の字幕はありません",
+                        )
+                    }
+                    ProcessingStage.TRANSLATE -> {
+                        val handleHeight = 36.dp
+                        val density = LocalDensity.current
+                        val paneSpacePx = with(density) { (maxHeight - handleHeight).toPx() }.coerceAtLeast(1f)
+                        val minFraction = (with(density) { 92.dp.toPx() } / paneSpacePx).coerceIn(0.12f, 0.40f)
+                        val limits = minFraction..(1f - minFraction)
+                        val split = englishFraction.coerceIn(limits)
+                        val drag = rememberDraggableState { delta ->
+                            englishFraction = (englishFraction.coerceIn(limits) + delta / paneSpacePx).coerceIn(limits)
+                        }
+                        Column(Modifier.fillMaxSize()) {
+                            SubtitlePane(
+                                modifier = Modifier.weight(split), title = "英語", rows = english, live = state.running,
+                                canPlay = canPlay, range = false, play = playFrom, drawn = { drawn("asr_draw", it) },
+                                followingPlayback = playbackSample != null,
+                                activeIndex = playbackSample?.let(english::indexAtSample) ?: -1,
+                                emptyText = if (state.running) "確定した英文がここに並びます" else "英文の字幕はありません",
+                            )
+                            Box(
+                                Modifier.fillMaxWidth().height(handleHeight).draggable(drag, Orientation.Vertical).semantics {
+                                    contentDescription = "字幕領域の境界"
+                                    stateDescription = "英語 ${(split * 100).roundToInt()}%"
+                                    progressBarRangeInfo = ProgressBarRangeInfo(split, limits)
+                                    setProgress { englishFraction = it.coerceIn(limits); true }
+                                },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                HorizontalDivider()
+                                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
+                                    Text("↕ 上下に調整", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                        style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            SubtitlePane(
+                                modifier = Modifier.weight(1f - split), title = "日本語", rows = japanese, live = state.running,
+                                canPlay = canPlay, range = true, play = playFrom, drawn = { drawn("mt_draw", it) },
+                                followingPlayback = playbackSample != null,
+                                activeIndex = playbackSample?.let(japanese::indexAtSample) ?: -1,
+                                emptyText = if (state.running) "英文がまとまったら翻訳します" else "日本語訳はありません",
+                            )
+                        }
+                    }
                 }
             }
             if (!state.running && saved != null) {
@@ -261,16 +295,18 @@ internal fun RecordingTranslationSettings(
         title = { Text("認識・翻訳設定") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("処理段階は「新規翻訳」の準備画面で選びます。ここでは使うモデルを選びます。",
+                    style = MaterialTheme.typography.bodySmall)
                 Text("英語認識", style = MaterialTheme.typography.titleSmall)
                 Column(Modifier.selectableGroup()) {
-                    for (model in listOf(Asr.MOONSHINE, Asr.WHISPER)) {
+                    for (model in Asr.entries.filter { it != Asr.NONE }) {
                         ModelOption(model.label, state.recordingAsr == model, model in state.available) { selectAsr(model) }
                     }
                 }
                 HorizontalDivider()
                 Text("日本語翻訳", style = MaterialTheme.typography.titleSmall)
                 Column(Modifier.selectableGroup()) {
-                    for (model in listOf(MtModel.POC_DEFAULT, MtModel.TWO_B)) {
+                    for (model in MtModel.entries) {
                         ModelOption(model.label, state.recordingMtModel == model, model in state.availableMt) { selectMtModel(model) }
                     }
                 }
@@ -283,7 +319,7 @@ internal fun RecordingTranslationSettings(
                     Checkbox(state.recordingConcurrent, onCheckedChange = null)
                     Text("英語認識と翻訳を同時実行")
                 }
-                Text("端末によって負荷が変わります。設定は次の録音から反映されます。")
+                Text("日本語翻訳までのときだけ使います。端末によって負荷が変わります。設定は次の録音から反映されます。")
                 Row(
                     Modifier.fillMaxWidth().toggleable(state.loadDisplay, role = Role.Checkbox,
                         onValueChange = toggleLoadDisplay).padding(vertical = 12.dp),

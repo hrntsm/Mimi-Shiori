@@ -1,6 +1,8 @@
 package jp.mimishiori.phaseone
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -109,8 +112,9 @@ private fun RecordingCard(entry: RecordingEntry, enabled: Boolean, open: () -> U
                     "", "microphone" -> "録音"
                     else -> "計測：${entry.source}"
                 }
-                Text("$type　${recordingTime(entry.durationMs)}　日本語訳 ${entry.translationCount}件",
-                    style = MaterialTheme.typography.bodySmall)
+                Text("$type　${recordingTime(entry.durationMs)}", style = MaterialTheme.typography.bodySmall)
+                Text(recordingStageSummary(entry), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -139,6 +143,13 @@ internal fun RenameRecordingDialog(id: String, title: String, onDismiss: () -> U
     )
 }
 
+private fun recordingStageSummary(entry: RecordingEntry): String = when (entry.stage) {
+    ProcessingStage.RECORD_ONLY -> entry.stage.label
+    ProcessingStage.ENGLISH_ONLY -> "${entry.stage.label}・英語 ${entry.englishCount}件"
+    ProcessingStage.TRANSLATE ->
+        "${entry.stage.label}・英語 ${entry.englishCount}件／日本語 ${entry.translationCount}件"
+}
+
 @Composable
 private fun DeleteRecordingDialog(entry: RecordingEntry, onDismiss: () -> Unit, confirm: () -> Unit) {
     AlertDialog(
@@ -165,6 +176,7 @@ internal fun RecordingPreparation(
     record: () -> Unit,
     back: () -> Unit,
     openSettings: () -> Unit,
+    selectStage: (ProcessingStage) -> Unit,
     download: (Asr) -> Unit,
     downloadMt: (MtModel) -> Unit,
     preload: () -> Unit,
@@ -174,6 +186,7 @@ internal fun RecordingPreparation(
     val englishReady = state.recordingAsr in state.available
     val mtReady = state.recordingMtModel in state.availableMt
     val options = state.runOptions("preload", paced = false, comparison = false)
+    val stage = state.recordingStage
     Scaffold { insets ->
         Column(
             Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(16.dp),
@@ -181,6 +194,49 @@ internal fun RecordingPreparation(
         ) {
             RecordingHeader("新規翻訳", openSettings, back, enabled = !state.busy)
             Text(state.status)
+            Text("処理段階", style = MaterialTheme.typography.titleMedium)
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (option in ProcessingStage.entries) {
+                    val available = option.isAvailable(
+                        state.recordingAsr, state.available, state.recordingMtModel, state.availableMt,
+                    )
+                    val selected = stage == option
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .selectable(
+                                selected = selected, enabled = !state.busy && available,
+                                role = Role.RadioButton,
+                            ) { selectStage(option) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RadioButton(selected = selected, onClick = null, enabled = !state.busy && available)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(option.label)
+                            Text(
+                                option.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (!available) {
+                                Text(
+                                    "必要なモデルが未取得です",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (state.recordingStageFallback) {
+                Text(
+                    "前回の「${state.recordingStagePreference?.label}」に必要なモデルが未取得のため、" +
+                        "「${stage.label}」で録音します。",
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             Text("英語認識：${state.recordingAsr.label}（${if (englishReady) "取得済み" else "未取得"}）")
             Text("日本語翻訳：${state.recordingMtModel.label}（${if (mtReady) "取得済み" else "未取得"}）")
             if (!englishReady) {
@@ -193,30 +249,34 @@ internal fun RecordingPreparation(
                     Text("${state.recordingMtModel.label}を取得")
                 }
             }
-            if (!englishReady || !mtReady) Text("モデルが未取得でも録音できます。")
-            when (state.preload.state) {
-                PreloadState.IDLE -> {
-                    OutlinedButton(onClick = preload, enabled = !state.busy && options.asr != Asr.NONE) {
-                        Text("モデルを読み込む")
+            if (!englishReady || !mtReady) Text("モデルが未取得でも録音できます。録音のみはモデル不要です。")
+            if (stage == ProcessingStage.RECORD_ONLY && state.preload.state != PreloadState.READY) {
+                Text("録音のみではモデルを読み込みません。")
+            } else {
+                when (state.preload.state) {
+                    PreloadState.IDLE -> {
+                        OutlinedButton(onClick = preload, enabled = !state.busy && options.asr != Asr.NONE) {
+                            Text("モデルを読み込む")
+                        }
+                        if (options.asr == Asr.NONE) {
+                            Text("選択中の英語認識モデルが未取得です。取得すると録音前に読み込めます。")
+                        }
                     }
-                    if (options.asr == Asr.NONE) {
-                        Text("選択中の英語認識モデルが未取得です。取得すると録音前に読み込めます。")
+                    PreloadState.LOADING -> {
+                        val elapsed = String.format(Locale.ROOT, "%.1f", state.preload.elapsedMs / 1000.0)
+                        Text("モデルを読み込み中… ${elapsed}秒")
                     }
-                }
-                PreloadState.LOADING -> {
-                    val elapsed = String.format(Locale.ROOT, "%.1f", state.preload.elapsedMs / 1000.0)
-                    Text("モデルを読み込み中… ${elapsed}秒")
-                }
-                PreloadState.READY -> {
-                    val duration = state.preload.durationMs
-                        ?.let { String.format(Locale.ROOT, "（%.1f秒）", it / 1000.0) }.orEmpty()
-                    Text("モデル読み込み済み$duration")
-                    OutlinedButton(onClick = release, enabled = !state.busy) { Text("メモリから解放") }
-                }
-                PreloadState.FAILED -> {
-                    Text(state.preload.error ?: "モデルを読み込めませんでした", color = MaterialTheme.colorScheme.error)
-                    OutlinedButton(onClick = preload, enabled = !state.busy && options.asr != Asr.NONE) {
-                        Text("もう一度読み込む")
+                    PreloadState.READY -> {
+                        val duration = state.preload.durationMs
+                            ?.let { String.format(Locale.ROOT, "（%.1f秒）", it / 1000.0) }.orEmpty()
+                        Text("モデル読み込み済み$duration")
+                        OutlinedButton(onClick = release, enabled = !state.busy) { Text("メモリから解放") }
+                    }
+                    PreloadState.FAILED -> {
+                        Text(state.preload.error ?: "モデルを読み込めませんでした", color = MaterialTheme.colorScheme.error)
+                        OutlinedButton(onClick = preload, enabled = !state.busy && options.asr != Asr.NONE) {
+                            Text("もう一度読み込む")
+                        }
                     }
                 }
             }

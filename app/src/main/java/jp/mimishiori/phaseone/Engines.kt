@@ -229,7 +229,8 @@ internal class EngineCache(
             val dir = models.asrDir(options.asr)
             when (options.asr) {
                 Asr.MOONSHINE -> MoonshineEngine(dir)
-                Asr.WHISPER -> WhisperEngine(File(dir, WHISPER_FILE), File(dir, VAD_FILE), asrThreads, options.vadSilenceMs)
+                Asr.WHISPER, Asr.WHISPER_MEDIUM, Asr.WHISPER_TURBO ->
+                    WhisperEngine(File(dir, options.asr.whisperFile!!), File(dir, VAD_FILE), asrThreads, options.vadSilenceMs)
                 Asr.NONE -> error("unreachable")
             }
         } catch (error: Exception) {

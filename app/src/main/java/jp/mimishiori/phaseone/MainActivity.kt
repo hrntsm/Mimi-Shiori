@@ -109,6 +109,7 @@ class MainActivity : ComponentActivity() {
                     )
                     PocPage.PREPARE -> RecordingPreparation(
                         state, record = recordMic, back = model::back, openSettings = openSettings,
+                        selectStage = model::selectRecordingStage,
                         download = model::download, downloadMt = model::downloadMt,
                         preload = model::preloadModels, release = model::releaseModels,
                         sampleResources = model::sampleResources,
@@ -167,6 +168,7 @@ class MainActivity : ComponentActivity() {
 internal enum class PocPage { HOME, PREPARE, SESSION, COMPARISON }
 
 private const val DEFAULT_VAD_SILENCE_MS = 600
+private const val PROCESSING_STAGE_KEY = "processing_stage"
 
 internal enum class PreloadState { IDLE, LOADING, READY, FAILED }
 
@@ -187,6 +189,7 @@ internal data class BenchState(
     val concurrentInference: Boolean = false,
     val recordingAsr: Asr = Asr.MOONSHINE,
     val recordingMtModel: MtModel = MtModel.POC_DEFAULT,
+    val recordingStagePreference: ProcessingStage? = null,
     val recordingConcurrent: Boolean = false,
     val wavName: String? = null,
     val running: Boolean = false,
@@ -198,7 +201,7 @@ internal data class BenchState(
     val lastRun: String? = null,
     val liveSubtitles: List<SubtitleRow> = emptyList(),
     val liveTranslations: List<SubtitleRow> = emptyList(),
-    val liveTranslation: Boolean = false,
+    val liveStage: ProcessingStage? = null,
     val recordedSamples: Long = 0,
     val transcribedSamples: Long? = null,
     val recordingSaved: Boolean = false,
@@ -213,12 +216,33 @@ internal data class BenchState(
     val resource: ResourceUsage? = null,
     val preload: PreloadStatus = PreloadStatus(),
 ) {
+    val recordingStage: ProcessingStage
+        get() = ProcessingStage.effective(
+            recordingStagePreference, recordingAsr, available, recordingMtModel, availableMt,
+        )
+
+    val recordingStageFallback: Boolean
+        get() = recordingStagePreference != null && recordingStage != recordingStagePreference
+
     fun runOptions(label: String, paced: Boolean, comparison: Boolean): RunOptions {
-        val runAsr = if (comparison) asr else recordingAsr.takeIf { it in available } ?: Asr.NONE
+        val stage = if (comparison) {
+            when {
+                asr == Asr.NONE -> ProcessingStage.RECORD_ONLY
+                !translate -> ProcessingStage.ENGLISH_ONLY
+                else -> ProcessingStage.TRANSLATE
+            }
+        } else {
+            recordingStage
+        }
+        val runAsr = when {
+            comparison -> asr
+            stage == ProcessingStage.RECORD_ONLY -> Asr.NONE
+            else -> recordingAsr.takeIf { it in available } ?: Asr.NONE
+        }
         val runMt = when {
-            runAsr == Asr.NONE -> null
             comparison -> mtModel.takeIf { translate }
-            else -> recordingMtModel.takeIf { it in availableMt }
+            stage == ProcessingStage.TRANSLATE -> recordingMtModel.takeIf { it in availableMt }
+            else -> null
         }
         val concurrent = if (comparison) concurrentInference else recordingConcurrent
         return RunOptions(label, paced, runAsr, runMt, if (comparison) silenceMs else DEFAULT_VAD_SILENCE_MS,
@@ -251,6 +275,8 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
         } ?: Asr.MOONSHINE,
         recordingMtModel = recordingPreferences.getString("mt_model", null)
             ?.let { name -> MtModel.entries.firstOrNull { it.name == name } } ?: MtModel.POC_DEFAULT,
+        recordingStagePreference = recordingPreferences.getString(PROCESSING_STAGE_KEY, null)
+            ?.let { name -> ProcessingStage.entries.firstOrNull { it.name == name } },
         recordingConcurrent = recordingPreferences.getBoolean("concurrent_inference", false),
         loadDisplay = recordingPreferences.getBoolean("load_display", true),
         lastRun = latestReportId(),
@@ -363,6 +389,15 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
         reloadIfLoaded()
     }
 
+    fun selectRecordingStage(value: ProcessingStage) {
+        val current = mutable.value
+        if (current.busy || current.recordingStagePreference == value) return
+        if (!value.isAvailable(current.recordingAsr, current.available, current.recordingMtModel, current.availableMt)) return
+        recordingPreferences.edit().putString(PROCESSING_STAGE_KEY, value.name).apply()
+        mutable.update { it.copy(recordingStagePreference = value) }
+        reloadIfLoaded()
+    }
+
     fun toggleRecordingConcurrent(value: Boolean) {
         recordingPreferences.edit().putBoolean("concurrent_inference", value).apply()
         mutable.update { it.copy(recordingConcurrent = value) }
@@ -373,7 +408,7 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
         if (selected.busy || selected.preload.state == PreloadState.LOADING) return
         val options = selected.runOptions("preload", paced = false, comparison = false)
         if (options.asr == Asr.NONE) {
-            notice("読み込む英語認識モデルがありません")
+            notice("録音のみではモデルを読み込みません")
             return
         }
         val started = SystemClock.elapsedRealtime()
@@ -611,7 +646,7 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
         stopPlayback()
         val options = selected.runOptions(label, paced, comparison)
         mutable.update {
-            it.copy(liveTranslation = options.translate,
+            it.copy(liveStage = options.stage,
                 historyError = null,
                 openedRecording = if (comparison) it.openedRecording else null,
                 playbackPositionMs = if (comparison) it.playbackPositionMs else 0)
@@ -647,13 +682,13 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
                             else (listOf(saved.entry) + it.recordings).distinctBy(RecordingEntry::id).sortedByDescending(RecordingEntry::id))
                     }
                 }
-                if (!comparison && options.asr != Asr.NONE) {
-                    val ready = engines.preparedFor(options)
+                if (!comparison) {
+                    val ready = options.asr != Asr.NONE && engines.preparedFor(options)
                     mutable.update {
-                        it.copy(preload = if (ready) {
-                            PreloadStatus(PreloadState.READY, durationMs = it.preload.durationMs)
-                        } else {
-                            it.preload
+                        it.copy(preload = when {
+                            ready -> PreloadStatus(PreloadState.READY, durationMs = it.preload.durationMs)
+                            it.preload.state == PreloadState.READY -> PreloadStatus()
+                            else -> it.preload
                         })
                     }
                 }
@@ -816,7 +851,7 @@ private fun BenchScreen(
                 if (state.asr != Asr.NONE && state.asr !in state.available) {
                     OutlinedButton(onClick = { download(state.asr) }, enabled = !state.busy) { Text("選択したASRを取得") }
                 }
-                if (state.asr == Asr.WHISPER) {
+                if (state.asr.isWhisper) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("無音確定")
                         listOf(400, 600, 800).forEach { ms ->

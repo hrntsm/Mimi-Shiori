@@ -11,13 +11,17 @@ Copyright (c) 2023-2026 The ggml authors, MIT License
 https://github.com/ggml-org/whisper.cpp/blob/v1.9.6/LICENSE
 https://github.com/ggml-org/llama.cpp/blob/v1.1.0/LICENSE
 
-Whisper small.en Q5_0: third-party GGML quantization published by Pomni (Apache-2.0).
+Whisper small.en, medium.en, large-v3-turbo Q5_0: GGML quantizations. small.en and medium.en
+published by Pomni (Apache-2.0); large-v3-turbo from ggerganov/whisper.cpp (MIT).
 https://huggingface.co/Pomni/whisper-small.en-ggml-allquants
+https://huggingface.co/Pomni/whisper-medium.en-ggml-allquants
+https://huggingface.co/ggerganov/whisper.cpp
 Silero VAD v5.1.2: Silero model (MIT), GGML conversion by ggml-org.
 https://github.com/snakers4/silero-vad
 
-PLaMo 3 Translate 2B and 0.8B GGUF Q4_K_M, Preferred Networks
+PLaMo 3 Translate 8B, 2B and 0.8B GGUF Q4_K_M, Preferred Networks
 PLaMo Community License: https://plamo.preferredai.jp/info/plamo-community-license-ja
+https://huggingface.co/pfnet/plamo-3-translate-8b-GGUF
 https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF
 https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF
 Model files are downloaded on request, not distributed with the APK.

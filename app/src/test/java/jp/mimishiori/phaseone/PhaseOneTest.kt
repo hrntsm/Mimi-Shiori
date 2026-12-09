@@ -74,6 +74,99 @@ class PhaseOneTest {
         assertNull(missing.mtModel)
     }
 
+    @Test fun processingStageFallsBackToAvailableModelsAndRestoresExplicitChoice() {
+        val asr = Asr.MOONSHINE
+        val mt = MtModel.POINT_EIGHT_B
+        val both = setOf(asr) to setOf(mt)
+        val englishOnly = setOf(asr) to emptySet<MtModel>()
+        val none = emptySet<Asr>() to emptySet<MtModel>()
+
+        assertEquals(ProcessingStage.TRANSLATE,
+            ProcessingStage.effective(null, asr, both.first, mt, both.second))
+        assertEquals(ProcessingStage.ENGLISH_ONLY,
+            ProcessingStage.effective(null, asr, englishOnly.first, mt, englishOnly.second))
+        assertEquals(ProcessingStage.RECORD_ONLY,
+            ProcessingStage.effective(null, asr, none.first, mt, none.second))
+
+        assertEquals(ProcessingStage.ENGLISH_ONLY,
+            ProcessingStage.effective(ProcessingStage.TRANSLATE, asr, englishOnly.first, mt, englishOnly.second))
+        assertEquals(ProcessingStage.TRANSLATE,
+            ProcessingStage.effective(ProcessingStage.TRANSLATE, asr, both.first, mt, both.second))
+        assertEquals(ProcessingStage.ENGLISH_ONLY,
+            ProcessingStage.effective(ProcessingStage.ENGLISH_ONLY, asr, both.first, mt, both.second))
+        assertEquals(ProcessingStage.RECORD_ONLY,
+            ProcessingStage.effective(ProcessingStage.RECORD_ONLY, asr, both.first, mt, both.second))
+    }
+
+    @Test fun recordingStageControlsWhichEnginesRun() {
+        val state = BenchState(
+            available = setOf(Asr.MOONSHINE),
+            availableMt = setOf(MtModel.POINT_EIGHT_B),
+        )
+
+        val recordOnly = state.copy(recordingStagePreference = ProcessingStage.RECORD_ONLY)
+            .runOptions("microphone", paced = false, comparison = false)
+        assertEquals(Asr.NONE, recordOnly.asr)
+        assertNull(recordOnly.mtModel)
+        assertEquals(ProcessingStage.RECORD_ONLY, recordOnly.stage)
+
+        val englishOnly = state.copy(recordingStagePreference = ProcessingStage.ENGLISH_ONLY)
+            .runOptions("microphone", paced = false, comparison = false)
+        assertEquals(Asr.MOONSHINE, englishOnly.asr)
+        assertNull(englishOnly.mtModel)
+        assertEquals(ProcessingStage.ENGLISH_ONLY, englishOnly.stage)
+
+        val translated = state.copy(recordingStagePreference = ProcessingStage.TRANSLATE)
+            .runOptions("microphone", paced = false, comparison = false)
+        assertEquals(Asr.MOONSHINE, translated.asr)
+        assertEquals(MtModel.POINT_EIGHT_B, translated.mtModel)
+        assertEquals(ProcessingStage.TRANSLATE, translated.stage)
+    }
+
+    @Test fun savedRecordingShowsStageAndCountsFromTrace() {
+        fun recording(name: String, vararg events: String): SavedRecording {
+            val directory = temp.newFolder(name)
+            File(directory, "audio.wav").writeBytes(ByteArray(100))
+            File(directory, "events.jsonl").writeText(events.joinToString("\n"))
+            return checkNotNull(readRecording(directory))
+        }
+
+        val english = recording(
+            "english",
+            """{"event":"run","source":"microphone","asr_requested":"MOONSHINE","mt_requested":false,"processing_stage":"ENGLISH_ONLY"}""",
+            """{"event":"asr_final","id":1,"start":0,"end":16000,"en":"Hello"}""",
+            """{"event":"end","written_samples":16000,"recording_error":false,"stage":"ENGLISH_ONLY"}""",
+        )
+        assertEquals(ProcessingStage.ENGLISH_ONLY, english.stage)
+        assertEquals(1, english.entry.englishCount)
+        assertEquals(0, english.entry.translationCount)
+
+        val legacy = recording(
+            "legacy-record-only",
+            """{"event":"run","source":"microphone","asr_requested":"NONE","mt_requested":false}""",
+            """{"event":"end","written_samples":16000,"recording_error":false}""",
+        )
+        assertEquals(ProcessingStage.RECORD_ONLY, legacy.stage)
+        assertEquals(0, legacy.entry.englishCount)
+
+        val legacyTranslated = recording(
+            "legacy-translated",
+            """{"event":"run","source":"microphone","mt_requested":true}""",
+            """{"event":"asr_final","id":1,"start":0,"end":16000,"en":"Hello"}""",
+            """{"event":"mt_final","id":1,"ja":"こんにちは"}""",
+            """{"event":"end","written_samples":16000,"recording_error":false}""",
+        )
+        assertEquals(ProcessingStage.TRANSLATE, legacyTranslated.stage)
+
+        val legacyEnglish = recording(
+            "legacy-english-without-asr-field",
+            """{"event":"run","source":"microphone"}""",
+            """{"event":"asr_final","id":1,"start":0,"end":16000,"en":"Hello"}""",
+            """{"event":"end","written_samples":16000,"recording_error":false}""",
+        )
+        assertEquals(ProcessingStage.ENGLISH_ONLY, legacyEnglish.stage)
+    }
+
     @Test fun playbackFollowsEnglishAndJapaneseIntervalsIndependently() {
         val english = listOf(
             SubtitleRow(1, 1_600, 16_000, "First"),
