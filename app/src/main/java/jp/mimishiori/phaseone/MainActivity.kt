@@ -3,6 +3,7 @@ package jp.mimishiori.phaseone
 import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.MediaPlayer
@@ -18,6 +19,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,6 +63,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.util.ArrayList
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
@@ -105,6 +108,7 @@ class MainActivity : ComponentActivity() {
                     PocPage.HOME -> RecordingHome(
                         state, newTranslation = model::openPreparation, openRecording = model::openRecording,
                         renameRecording = model::renameRecording, deleteRecording = model::deleteRecording,
+                        shareRecording = model::shareRecording,
                         openSettings = openSettings,
                     )
                     PocPage.PREPARE -> RecordingPreparation(
@@ -352,6 +356,37 @@ internal class BenchViewModel(private val app: Application) : AndroidViewModel(a
             }
         }
     }
+
+    fun shareRecording(entry: RecordingEntry, items: Collection<ShareItem>) =
+        task(onError = { historyError("共有できませんでした") }) {
+            val selected = items.distinct()
+            if (selected.isEmpty()) return@task
+            historyError(null)
+            val recording = recordingMetadata.withLock {
+                withContext(Dispatchers.IO) { readRecording(File(reports, entry.id)) }
+            } ?: error("録音を読み込めませんでした")
+            val files = withContext(Dispatchers.IO) { writeShareFiles(app.cacheDir, recording, selected) }
+            val uris = files.map { file ->
+                FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+            }
+            val send = if (uris.size == 1) {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = selected.single().mimeType
+                    putExtra(Intent.EXTRA_STREAM, uris.single())
+                }
+            } else {
+                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "*/*"
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                }
+            }.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            withContext(Dispatchers.Main) {
+                app.startActivity(
+                    Intent.createChooser(send, "共有")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                )
+            }
+        }
 
     private fun historyError(message: String?) = mutable.update { it.copy(historyError = message) }
 

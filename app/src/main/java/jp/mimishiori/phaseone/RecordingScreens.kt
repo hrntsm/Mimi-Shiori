@@ -1,6 +1,7 @@
 package jp.mimishiori.phaseone
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -51,10 +53,12 @@ internal fun RecordingHome(
     openRecording: (RecordingEntry) -> Unit,
     renameRecording: (String, String) -> Unit,
     deleteRecording: (RecordingEntry) -> Unit,
+    shareRecording: (RecordingEntry, List<ShareItem>) -> Unit,
     openSettings: () -> Unit,
 ) {
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var sharingId by rememberSaveable { mutableStateOf<String?>(null) }
     state.recordings.firstOrNull { it.id == renamingId }?.let { entry ->
         RenameRecordingDialog(entry.id, entry.title, onDismiss = { renamingId = null }) { name ->
             renamingId = null
@@ -65,6 +69,12 @@ internal fun RecordingHome(
         DeleteRecordingDialog(entry, onDismiss = { deletingId = null }) {
             deletingId = null
             deleteRecording(entry)
+        }
+    }
+    state.recordings.firstOrNull { it.id == sharingId }?.let { entry ->
+        ShareRecordingDialog(entry, onDismiss = { sharingId = null }) { items ->
+            sharingId = null
+            shareRecording(entry, items)
         }
     }
     Scaffold { insets ->
@@ -84,6 +94,7 @@ internal fun RecordingHome(
                         RecordingCard(
                             entry, enabled = !state.busy && !state.recordingsLoading,
                             open = { openRecording(entry) },
+                            share = { sharingId = entry.id },
                             rename = { renamingId = entry.id },
                             delete = { deletingId = entry.id },
                         )
@@ -95,16 +106,23 @@ internal fun RecordingHome(
 }
 
 @Composable
-private fun RecordingCard(entry: RecordingEntry, enabled: Boolean, open: () -> Unit, rename: () -> Unit, delete: () -> Unit) {
+private fun RecordingCard(
+    entry: RecordingEntry,
+    enabled: Boolean,
+    open: () -> Unit,
+    share: () -> Unit,
+    rename: () -> Unit,
+    delete: () -> Unit,
+) {
     var menuOpen by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
         OutlinedCard(
             modifier = Modifier.fillMaxWidth().combinedClickable(
                 enabled = enabled, role = Role.Button, onClick = open,
-                onLongClickLabel = "名前の変更・削除", onLongClick = { menuOpen = true },
+                onLongClickLabel = "共有・名前の変更・削除", onLongClick = { menuOpen = true },
             ),
         ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.padding(14.dp).padding(end = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(recordingName(entry), style = MaterialTheme.typography.titleMedium, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
                 if (entry.title.isNotEmpty()) Text(recordingDate(entry), style = MaterialTheme.typography.bodySmall)
@@ -117,10 +135,17 @@ private fun RecordingCard(entry: RecordingEntry, enabled: Boolean, open: () -> U
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            DropdownMenuItem(text = { Text("名前を変更") }, onClick = { menuOpen = false; rename() })
-            DropdownMenuItem(text = { Text("削除", color = MaterialTheme.colorScheme.error) },
-                onClick = { menuOpen = false; delete() })
+        Box(Modifier.align(Alignment.TopEnd)) {
+            TextButton(
+                onClick = { menuOpen = true },
+                enabled = enabled,
+            ) { Text("…") }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(text = { Text("共有") }, onClick = { menuOpen = false; share() })
+                DropdownMenuItem(text = { Text("名前を変更") }, onClick = { menuOpen = false; rename() })
+                DropdownMenuItem(text = { Text("削除", color = MaterialTheme.colorScheme.error) },
+                    onClick = { menuOpen = false; delete() })
+            }
         }
     }
 }
@@ -148,6 +173,53 @@ private fun recordingStageSummary(entry: RecordingEntry): String = when (entry.s
     ProcessingStage.ENGLISH_ONLY -> "${entry.stage.label}・英語 ${entry.englishCount}件"
     ProcessingStage.TRANSLATE ->
         "${entry.stage.label}・英語 ${entry.englishCount}件／日本語 ${entry.translationCount}件"
+}
+
+@Composable
+internal fun ShareRecordingDialog(
+    entry: RecordingEntry,
+    onDismiss: () -> Unit,
+    share: (List<ShareItem>) -> Unit,
+) {
+    val available = remember(entry.id, entry.stage, entry.englishCount, entry.translationCount) {
+        ShareItem.available(entry)
+    }
+    var selected by remember(entry.id, available) { mutableStateOf(available.toSet()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("共有") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(recordingName(entry), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("共有するファイルを選びます。", style = MaterialTheme.typography.bodySmall)
+                for (item in available) {
+                    val checked = item in selected
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            selected = if (checked) selected - item else selected + item
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { value ->
+                                selected = if (value) selected + item else selected - item
+                            },
+                        )
+                        Text(item.label, Modifier.weight(1f))
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } },
+        confirmButton = {
+            TextButton(
+                onClick = { share(available.filter { it in selected }) },
+                enabled = selected.isNotEmpty(),
+            ) { Text("共有") }
+        },
+    )
 }
 
 @Composable
