@@ -40,8 +40,8 @@ android {
         applicationId = "jp.mimishiori.phaseone"
         minSdk = 37
         targetSdk = 37
-        versionCode = 21
-        versionName = "0.1.20-poc"
+        versionCode = 22
+        versionName = "0.1.21-poc"
         manifestPlaceholders["appLabel"] = "みみしおり"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {

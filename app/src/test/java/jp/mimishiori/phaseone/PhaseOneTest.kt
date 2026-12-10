@@ -167,6 +167,61 @@ class PhaseOneTest {
         assertEquals(ProcessingStage.ENGLISH_ONLY, legacyEnglish.stage)
     }
 
+    @Test fun shareItemsFollowStageAndConfirmedSubtitleCounts() {
+        fun entry(stage: ProcessingStage, english: Int, japanese: Int) =
+            RecordingEntry("0-share", "microphone", 1_000, english, japanese, stage)
+
+        assertEquals(listOf(ShareItem.AUDIO),
+            ShareItem.available(entry(ProcessingStage.RECORD_ONLY, 0, 0)))
+        assertEquals(listOf(ShareItem.AUDIO),
+            ShareItem.available(entry(ProcessingStage.ENGLISH_ONLY, 0, 0)))
+        assertEquals(listOf(ShareItem.AUDIO, ShareItem.ENGLISH_MARKDOWN, ShareItem.ENGLISH_SRT),
+            ShareItem.available(entry(ProcessingStage.ENGLISH_ONLY, 2, 0)))
+        assertEquals(ShareItem.entries,
+            ShareItem.available(entry(ProcessingStage.TRANSLATE, 2, 1)))
+    }
+
+    @Test fun markdownJoinsRowsWithoutTimeAndSrtUsesAudioIntervals() {
+        val rows = listOf(
+            SubtitleRow(2, 16_000, 32_000, "Second"),
+            SubtitleRow(1, 0, 8_000, "First"),
+        )
+        assertEquals("# Talk\n\nFirst\nSecond\n", markdownTranscript("Talk", rows))
+        assertEquals(
+            "1\n00:00:00,000 --> 00:00:00,500\nFirst\n\n" +
+                "2\n00:00:01,000 --> 00:00:02,000\nSecond\n",
+            srtTranscript(rows),
+        )
+    }
+
+    @Test fun shareFilesUseSanitizedRecordingNameAndReplacePreviousFiles() {
+        val audio = temp.newFile("audio.wav").apply { writeBytes(ByteArray(100)) }
+        val entry = RecordingEntry(
+            "0-share", "microphone", 1_000, 1, 1, ProcessingStage.TRANSLATE, "研究 / 発表",
+        )
+        val recording = SavedRecording(
+            audio, entry,
+            listOf(SubtitleRow(1, 0, 16_000, "Hello")),
+            listOf(SubtitleRow(1, 0, 16_000, "こんにちは")),
+            entry.stage,
+        )
+        val cache = temp.newFolder("cache")
+        val stale = File(cache, "share/old.txt").apply { parentFile?.mkdirs()?.let { writeText("old") } }
+        val files = writeShareFiles(
+            cache, recording,
+            listOf(ShareItem.AUDIO, ShareItem.ENGLISH_MARKDOWN, ShareItem.JAPANESE_SRT),
+        )
+
+        assertEquals(
+            listOf("研究_発表.wav", "研究_発表_en.md", "研究_発表_ja.srt"),
+            files.map { it.name },
+        )
+        assertEquals(100, files[0].length())
+        assertEquals("# 研究 / 発表\n\nHello\n", files[1].readText())
+        assertEquals("1\n00:00:00,000 --> 00:00:01,000\nこんにちは\n", files[2].readText())
+        assertTrue(!stale.exists())
+    }
+
     @Test fun playbackFollowsEnglishAndJapaneseIntervalsIndependently() {
         val english = listOf(
             SubtitleRow(1, 1_600, 16_000, "First"),
